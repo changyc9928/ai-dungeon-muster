@@ -1,23 +1,41 @@
+import asyncio
 import json
 from copy import deepcopy
+import os
 from pathlib import Path
 
+from concurrent.futures import ThreadPoolExecutor
 from llama_index.core import ChatPromptTemplate
 from llama_index.core.base.llms.types import TextBlock
 from llama_index.core.llms import ChatMessage, MessageRole
-from llama_index.llms.openai import OpenAI
+from llama_index.llms.google_genai import GoogleGenAI
 from tenacity import retry, stop_after_attempt, wait_random_exponential
+from google.generativeai import models
 
+executor = ThreadPoolExecutor()
 
 class AIDungeonMaster:
     """
     Class to manage the AI Dungeon Master.
     """
 
-    def __init__(self, system_prompt: Path | None = None, chat_history: ChatPromptTemplate | None = None):
-        self.llm_client = OpenAI()
+    def __init__(
+        self,
+        system_prompt: Path | None = None,
+        chat_history: ChatPromptTemplate | None = None,
+    ):
+        available_models = models.list_models()
+        print(available_models)
+        self.llm_client = GoogleGenAI(
+            model="gemini-3.1-flash-lite-preview",  # Choose a Gemini model
+            api_key=os.getenv("GOOGLE_API_KEY"),  # Must set this env var
+            is_chat_model=True,
+            context_window=128000,  # Big context (optional)
+        )
 
-        self.user_message_template = ChatMessage("```{user_message}```", role=MessageRole.USER)
+        self.user_message_template = ChatMessage(
+            "```{user_message}```", role=MessageRole.USER
+        )
 
         if system_prompt is not None:
             # set up prompt
@@ -49,18 +67,27 @@ class AIDungeonMaster:
         """
         return self.chat_template.format_messages(user_message=message)
 
+
     @retry(wait=wait_random_exponential(min=1, max=60), stop=stop_after_attempt(6))
-    def query_model(self, message: str) -> str:
+    async def query_model(self, message: str) -> str:
         """
         Query the model with a user message and return the AI's response.
+        Runs the blocking LLM call in a separate thread to avoid nested event loop issues.
         """
         formatted_messages = self.format_user_message(message)
 
-        chat_response = self.llm_client.chat(messages=formatted_messages)
+        # run blocking chat call in a thread
+        loop = asyncio.get_running_loop()
+        chat_response = await loop.run_in_executor(
+            executor, lambda: self.llm_client.chat(messages=formatted_messages)
+        )
+
         chat_resp_message = chat_response.message
 
         # get the response text for return
-        text_blocks = [block for block in chat_resp_message.blocks if isinstance(block, TextBlock)]
+        text_blocks = [
+            block for block in chat_resp_message.blocks if isinstance(block, TextBlock)
+        ]
         chat_resp_text = text_blocks[0].text
 
         # cycle the chat template to prepare for the next message
@@ -81,7 +108,9 @@ class AIDungeonMaster:
             save_file (Path): A `.json` filepath.
         """
 
-        json_chat_messages = [cm.model_dump_json() for cm in self.chat_template.message_templates]
+        json_chat_messages = [
+            cm.model_dump_json() for cm in self.chat_template.message_templates
+        ]
 
         with open(save_file, "w") as fh:
             json.dump(json_chat_messages, fh)

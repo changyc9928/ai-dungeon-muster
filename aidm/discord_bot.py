@@ -42,7 +42,7 @@ async def handle_message(message: discord.Message) -> None:
         f"author: {message.author}\nchannel: {message.channel}\ncontent: {message.content}\nembeds: {message.embeds}"
     )
 
-    ai_message = aidm.query_model(message.content)
+    ai_message = await aidm.query_model(message.content)
     await message.channel.send(ai_message)
 
 
@@ -57,7 +57,7 @@ async def on_message(message: discord.Message) -> None:
     await handle_message(message)
 
 
-def run_dm_bot(system_prompt_path: Path, history_path: Optional[Path] = None) -> None:
+def run_dm_bot(system_prompt_path: Path='prompts/aidm-system-prompt.txt', history_path: Optional[Path] = None) -> None:
     global aidm
     aidm = initialize_ai_dungeon_master(system_prompt_path=system_prompt_path, history_path=history_path)
     client.run(DISCORD_TOKEN)
